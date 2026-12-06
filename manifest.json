@@ -10,10 +10,10 @@
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "https://cdn-icons-png.flaticon.com/512/727/727245.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
+     "src": "/suanta-tts/icon-512.png",
+    "sizes": "512x512",
+    "type": "image/png",
+    "purpose": "any"
     }
   ]
 }
