@@ -1,0 +1,19 @@
+{
+  "name": "Suanta TTS",
+  "short_name": "Suanta",
+  "description": "Aplikasi Text to Speech Suara Nusantara dengan narasi tanpa batas dan unduh MP3.",
+  "start_url": "/suanta-tts/",
+  "scope": "/suanta-tts/",
+  "display": "standalone",
+  "background_color": "#071e3d",
+  "theme_color": "#f97316",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "https://cdn-icons-png.flaticon.com/512/727/727245.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
