@@ -717,148 +717,139 @@
             return 'id';
         }
 
-       // ==========================================
-        // 4. UNDUH LANGSUNG MP3 (TANPA FILE KOSONG JIKA GAGAL)
-        // ==========================================
-        // Ganti URL ini dengan endpoint/proxy TTS yang mengizinkan CORS & mengembalikan audio
-        const TTS_AUDIO_ENDPOINT = 'https://translate.google.com/translate_tts';
+       let meSpeakReady = false;
+let meSpeakInitPromise = null;
 
-        async function downloadMP3() {
-            const text = document.getElementById('narrativeText').value.trim();
-            if (!text) {
-                showToast('Tulis teks narasi terlebih dahulu sebelum mengunduh MP3.', 'warning');
-                return;
-            }
+function ensureMeSpeakReady() {
+  if (meSpeakReady && typeof meSpeak !== 'undefined') {
+    return Promise.resolve(true);
+  }
+  if (meSpeakInitPromise) return meSpeakInitPromise;
 
-            const btn = document.getElementById('downloadBtn');
-            const icon = document.getElementById('downloadIcon');
-            const label = document.getElementById('downloadLabel');
+  meSpeakInitPromise = new Promise((resolve) => {
+    if (typeof meSpeak === 'undefined') {
+      resolve(false);
+      return;
+    }
 
-            btn.disabled = true;
-            icon.className = 'fa-solid fa-spinner fa-spin text-base';
-            label.textContent = 'Merender MP3...';
-            showToast('Mengambil audio & mengemas file MP3...', 'info');
+    meSpeak.loadConfig('https://cdn.jsdelivr.net/npm/mespeak@2.0.0/mespeak-config.json');
+    // Muat suara dasar bahasa Inggris sebagai engine utama yang stabil di CDN
+    meSpeak.loadVoice('https://cdn.jsdelivr.net/npm/mespeak@2.0.0/voices/en/en-us.json', (success) => {
+      meSpeakReady = Boolean(success);
+      resolve(meSpeakReady);
+    });
+  });
 
-            const lang = document.getElementById('langSelect').value;
-            const emotion = document.getElementById('emotionSelect').value;
-            const { playbackRate, bassGain, gender } = calculateVoiceSettings();
-            const dateStr = new Date().toISOString().slice(0, 10);
-            const filename = `Suanta-${gender === 'male' ? 'Pria' : 'Wanita'}-${emotion}-${dateStr}.mp3`;
+  return meSpeakInitPromise;
+}
 
-            try {
-                const ttsLang = mapLangToTTSCode(lang);
-                const chunks = splitTextIntoChunks(text, 180);
-                const audioArrayBuffers = [];
+function mapLangToMeSpeakVoice(lang) {
+  if (lang === 'en-GB') return 'en/en-gb';
+  if (lang === 'en-US') return 'en/en-us';
+  // Untuk id-ID dan ms-MY, gunakan en/en-us jika suara id/ms tidak tersedia di CDN
+  return 'en/en-us';
+}
 
-                for (let i = 0; i < chunks.length; i++) {
-                    const part = chunks[i].trim();
-                    if (!part) continue;
+function synthesizeTextToWavArrayBuffer(text, lang, pitch, rate) {
+  return new Promise((resolve, reject) => {
+    try {
+      // meSpeak speed berkisar wajar sekitar 80 - 300 (default ~175)
+      const wpmSpeed = Math.round(Math.min(260, Math.max(100, rate * 175)));
+      // meSpeak pitch berkisar 0 - 99 (default ~50)
+      const meSpeakPitch = Math.round(Math.min(90, Math.max(15, pitch * 45)));
+      const voice = mapLangToMeSpeakVoice(lang);
 
-                    const encoded = encodeURIComponent(part);
-                    const ttsUrl = `${TTS_AUDIO_ENDPOINT}?ie=UTF-8&q=${encoded}&tl=${ttsLang}&client=tw-ob`;
+      const rawOutput = meSpeak.speak(text, {
+        voice,
+        speed: wpmSpeed,
+        pitch: meSpeakPitch,
+        rawdata: 'arraybuffer'
+      });
 
-                    const response = await fetch(ttsUrl);
-                    if (!response.ok) {
-                        throw new Error(`HTTP ${response.status}`);
-                    }
-                    const buf = await response.arrayBuffer();
-                    if (!buf || buf.byteLength < 100) {
-                        throw new Error('Data audio terlalu kecil atau kosong');
-                    }
-                    audioArrayBuffers.push(buf);
-                }
+      if (!rawOutput) {
+        reject(new Error('MeSpeak tidak menghasilkan data audio'));
+        return;
+      }
 
-                if (audioArrayBuffers.length === 0) {
-                    throw new Error('Tidak ada potongan audio yang berhasil diambil');
-                }
+      if (rawOutput instanceof ArrayBuffer) {
+        resolve(rawOutput);
+      } else if (ArrayBuffer.isView(rawOutput)) {
+        resolve(rawOutput.buffer.slice(rawOutput.byteOffset, rawOutput.byteOffset + rawOutput.byteLength));
+      } else {
+        reject(new Error('Format output audio tidak dikenali'));
+      }
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
 
-                const processedMp3Blob = await renderProcessedMP3(audioArrayBuffers, playbackRate, bassGain);
-                if (!processedMp3Blob || processedMp3Blob.size === 0) {
-                    throw new Error('Hasil encoding MP3 kosong');
-                }
+// ==========================================
+// 4. UNDUH MP3 100% CLIENT-SIDE (MESPEAK + LAMEJS)
+// ==========================================
+async function downloadMP3() {
+  const text = document.getElementById('narrativeText').value.trim();
+  if (!text) {
+    showToast('Tulis teks narasi terlebih dahulu sebelum mengunduh MP3.', 'warning');
+    return;
+  }
 
-                triggerFileDownload(processedMp3Blob, filename);
-                showToast(`Berhasil! "${filename}" sudah diunduh.`, 'success');
+  const btn = document.getElementById('downloadBtn');
+  const icon = document.getElementById('downloadIcon');
+  const label = document.getElementById('downloadLabel');
 
-            } catch (error) {
-                console.error('Gagal mengunduh MP3:', error);
-                showToast(
-                    'Unduh MP3 gagal: sumber audio diblokir browser/CORS atau tidak merespons. File kosong tidak dibuat.',
-                    'warning'
-                );
-            } finally {
-                btn.disabled = false;
-                icon.className = 'fa-solid fa-download text-base';
-                label.textContent = 'Unduh MP3';
-            }
-        }
+  btn.disabled = true;
+  icon.className = 'fa-solid fa-spinner fa-spin text-base';
+  label.textContent = 'Merender MP3...';
+  showToast('Menyiapkan engine suara lokal & mengemas MP3...', 'info');
 
-        async function renderProcessedMP3(arrayBuffers, playbackRate, bassGain) {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            const tempCtx = new AudioCtx();
-            const decodedBuffers = [];
+  const lang = document.getElementById('langSelect').value;
+  const emotion = document.getElementById('emotionSelect').value;
+  const { pitch, rate, playbackRate, bassGain, gender } = calculateVoiceSettings();
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const filename = `Suanta-${gender === 'male' ? 'Pria' : 'Wanita'}-${emotion}-${dateStr}.mp3`;
 
-            for (const ab of arrayBuffers) {
-                const decoded = await tempCtx.decodeAudioData(ab.slice(0));
-                decodedBuffers.push(decoded);
-            }
-            await tempCtx.close();
+  try {
+    const ready = await ensureMeSpeakReady();
+    if (!ready) {
+      throw new Error('MeSpeak gagal dimuat dari CDN');
+    }
 
-            const sampleRate = decodedBuffers[0].sampleRate;
-            const totalInputLength = decodedBuffers.reduce((sum, b) => sum + b.length, 0);
-            const outputLength = Math.ceil(totalInputLength / playbackRate);
+    const chunks = splitTextIntoChunks(text, 220);
+    const wavBuffers = [];
 
-            const offlineCtx = new OfflineAudioContext(1, outputLength, sampleRate);
+    for (const part of chunks) {
+      const cleanPart = part.trim();
+      if (!cleanPart) continue;
+      const wavBuf = await synthesizeTextToWavArrayBuffer(cleanPart, lang, pitch, rate);
+      if (wavBuf && wavBuf.byteLength > 44) {
+        wavBuffers.push(wavBuf);
+      }
+    }
 
-            const bassFilter = offlineCtx.createBiquadFilter();
-            bassFilter.type = 'lowshelf';
-            bassFilter.frequency.value = 180;
-            bassFilter.gain.value = bassGain;
+    if (wavBuffers.length === 0) {
+      throw new Error('Tidak ada data suara yang dihasilkan');
+    }
 
-            const clarityFilter = offlineCtx.createBiquadFilter();
-            clarityFilter.type = 'peaking';
-            clarityFilter.frequency.value = 2400;
-            clarityFilter.gain.value = 2.0;
+    const mp3Blob = await renderProcessedMP3(wavBuffers, playbackRate, bassGain);
+    if (!mp3Blob || mp3Blob.size === 0) {
+      throw new Error('Hasil encoding MP3 kosong');
+    }
 
-            bassFilter.connect(clarityFilter);
-            clarityFilter.connect(offlineCtx.destination);
-
-            let currentOffsetSec = 0;
-            for (const buf of decodedBuffers) {
-                const src = offlineCtx.createBufferSource();
-                src.buffer = buf;
-                src.playbackRate.value = playbackRate;
-                src.connect(bassFilter);
-                src.start(currentOffsetSec);
-                currentOffsetSec += buf.duration / playbackRate;
-            }
-
-            const renderedBuffer = await offlineCtx.startRendering();
-            const floatSamples = renderedBuffer.getChannelData(0);
-
-            if (typeof lamejs !== 'undefined') {
-                const mp3Encoder = new lamejs.Mp3Encoder(1, sampleRate, 128);
-                const int16Samples = new Int16Array(floatSamples.length);
-                for (let i = 0; i < floatSamples.length; i++) {
-                    const s = Math.max(-1, Math.min(1, floatSamples[i]));
-                    int16Samples[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
-                }
-
-                const mp3Chunks = [];
-                const blockSize = 1152;
-                for (let i = 0; i < int16Samples.length; i += blockSize) {
-                    const slice = int16Samples.subarray(i, i + blockSize);
-                    const mp3buf = mp3Encoder.encodeBuffer(slice);
-                    if (mp3buf.length > 0) mp3Chunks.push(mp3buf);
-                }
-                const endBuf = mp3Encoder.flush();
-                if (endBuf.length > 0) mp3Chunks.push(endBuf);
-
-                return new Blob(mp3Chunks, { type: 'audio/mp3' });
-            }
-
-            return new Blob(arrayBuffers, { type: 'audio/mpeg' });
-        }
+    triggerFileDownload(mp3Blob, filename);
+    showToast(`Berhasil! "${filename}" sudah diunduh dengan suara asli.`, 'success');
+  } catch (error) {
+    console.error('Gagal membuat MP3 client-side:', error);
+    showToast(
+      'Gagal membuat file MP3 di browser ini. Coba muat ulang halaman lalu periksa koneksi saat memuat library.',
+      'warning'
+    );
+  } finally {
+    btn.disabled = false;
+    icon.className = 'fa-solid fa-download text-base';
+    label.textContent = 'Unduh MP3';
+  }
+}
 
         // ==========================================
         // 5. UI HELPERS (TOAST & MODAL)
